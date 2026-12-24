@@ -1,16 +1,19 @@
 const TOKEN_KEY = "island-tycoon-session";
 const NAME_KEY = "island-tycoon-name";
+const MUTE_KEY = "island-tycoon-mute";
 
-const PHASE_LABEL = {
-  LOBBY: "大廳",
-  TURN_START: "回合開始",
-  PRE_ROLL: "擲骰前",
-  ROLLING: "擲骰中",
-  MOVING: "移動中",
-  TILE_ACTION: "格子行動",
-  END_TURN: "回合結束",
-  GAME_OVER: "結束",
+const DISTRICT_COLORS = {
+  north: "#2f8f7b",
+  taipei: "#d4654f",
+  hsinchu: "#3d73b5",
+  taichung: "#d3923a",
+  tainan: "#9a6840",
+  kaohsiung: "#2c8a78",
+  east: "#4d8a58",
+  mountain: "#6d5aa8",
 };
+
+const LEVEL_LABEL = ["空地", "小屋", "商辦", "百貨", "地標"];
 
 const els = {
   home: document.getElementById("screen-home"),
@@ -25,12 +28,15 @@ const els = {
   lobbyHint: document.getElementById("lobby-hint"),
   hostControls: document.getElementById("host-controls"),
   board: document.getElementById("board"),
+  pawnLayer: document.getElementById("pawn-layer"),
   dice: document.getElementById("dice-face"),
+  diceCallout: document.getElementById("dice-callout"),
   centerStatus: document.getElementById("center-status"),
   pending: document.getElementById("pending-bar"),
+  banner: document.getElementById("event-banner"),
+  hud: document.querySelector(".game-hud"),
   hudRound: document.getElementById("hud-round"),
   hudTurn: document.getElementById("hud-turn"),
-  hudPhase: document.getElementById("hud-phase"),
   hudCash: document.getElementById("hud-cash"),
   rollBtn: document.getElementById("roll-btn"),
   drawer: document.getElementById("drawer"),
@@ -40,6 +46,10 @@ const els = {
   overTitle: document.getElementById("over-title"),
   overReason: document.getElementById("over-reason"),
   overRank: document.getElementById("over-rank"),
+  menu: document.getElementById("menu"),
+  confirm: document.getElementById("confirm"),
+  confirmTitle: document.getElementById("confirm-title"),
+  confirmText: document.getElementById("confirm-text"),
 };
 
 const state = {
@@ -48,9 +58,19 @@ const state = {
   sessionToken: localStorage.getItem(TOKEN_KEY),
   seq: 0,
   snapshot: null,
+  prevSnapshot: null,
   drawer: null,
   selectedCard: null,
   reconnectTimer: null,
+  muted: localStorage.getItem(MUTE_KEY) === "1",
+  audio: null,
+  animating: false,
+  lastMoveKey: "",
+  lastDiceShown: null,
+  lastLogId: 0,
+  bannerQueue: [],
+  pendingConfirm: null,
+  intentionalClose: false,
 };
 
 function show(screen) {
@@ -85,12 +105,86 @@ function myName() {
   return (els.nameInput.value || localStorage.getItem(NAME_KEY) || "島民").trim().slice(0, 12);
 }
 
+function clearRoomUrl() {
+  const url = new URL(location.href);
+  if (!url.searchParams.has("room")) return;
+  url.searchParams.delete("room");
+  history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
+}
+
+function clearLocalSession(options) {
+  localStorage.removeItem(TOKEN_KEY);
+  state.sessionToken = null;
+  state.snapshot = null;
+  state.prevSnapshot = null;
+  state.playerId = null;
+  clearRoomUrl();
+  if (options?.clearName) {
+    localStorage.removeItem(NAME_KEY);
+    els.nameInput.value = "";
+  }
+}
+
+function unlockAudio() {
+  if (!state.audio) state.audio = new (window.AudioContext || window.webkitAudioContext)();
+  if (state.audio.state === "suspended") state.audio.resume();
+}
+
+function tone(freq, duration, type, gainValue) {
+  if (state.muted) return;
+  unlockAudio();
+  const ctx = state.audio;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = type || "sine";
+  osc.frequency.value = freq;
+  gain.gain.value = gainValue || 0.05;
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start();
+  gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + duration);
+  osc.stop(ctx.currentTime + duration);
+}
+
+const sfx = {
+  dice() {
+    tone(180, 0.08, "square", 0.04);
+    setTimeout(() => tone(240, 0.08, "square", 0.04), 70);
+    setTimeout(() => tone(160, 0.1, "square", 0.04), 140);
+  },
+  hop() { tone(520, 0.06, "triangle", 0.04); },
+  cash() {
+    tone(880, 0.08, "sine", 0.05);
+    setTimeout(() => tone(1320, 0.12, "sine", 0.05), 80);
+  },
+  rent() { tone(220, 0.16, "sawtooth", 0.035); },
+  card() { tone(660, 0.1, "triangle", 0.05); setTimeout(() => tone(990, 0.12, "triangle", 0.04), 90); },
+  god() { tone(740, 0.14, "sine", 0.05); setTimeout(() => tone(980, 0.18, "sine", 0.04), 100); },
+};
+
+function syncMuteButtons() {
+  const label = state.muted ? "靜" : "♪";
+  document.querySelectorAll("#mute-lobby, #mute-game, #mute-over").forEach((button) => {
+    button.textContent = label;
+  });
+}
+
+function toggleMute() {
+  state.muted = !state.muted;
+  localStorage.setItem(MUTE_KEY, state.muted ? "1" : "0");
+  syncMuteButtons();
+}
+
 function connect() {
   const proto = location.protocol === "https:" ? "wss" : "ws";
   const ws = new WebSocket(`${proto}://${location.host}/ws`);
   state.ws = ws;
   ws.addEventListener("open", () => {
-    ws.send(JSON.stringify({ type: "hello", sessionToken: state.sessionToken, name: myName() }));
+    ws.send(JSON.stringify({
+      type: "hello",
+      sessionToken: state.sessionToken || undefined,
+      name: myName(),
+    }));
   });
   ws.addEventListener("message", (event) => {
     const message = JSON.parse(event.data);
@@ -99,21 +193,31 @@ function connect() {
       state.playerId = message.playerId;
       localStorage.setItem(TOKEN_KEY, message.sessionToken);
     } else if (message.type === "snapshot") {
-      state.snapshot = message.state;
-      render();
+      handleSnapshot(message.state);
     } else if (message.type === "error") {
       toast(message.message);
       els.homeError.hidden = false;
       els.homeError.textContent = message.message;
-    } else if (message.type === "left") {
-      state.snapshot = null;
-      show("home");
+    } else if (message.type === "left" || message.type === "logged_out") {
+      finishExit(message.type === "logged_out");
     }
   });
   ws.addEventListener("close", () => {
+    if (state.intentionalClose) {
+      state.intentionalClose = false;
+      return;
+    }
     clearTimeout(state.reconnectTimer);
     state.reconnectTimer = setTimeout(connect, 900);
   });
+}
+
+function finishExit(loggedOut) {
+  clearLocalSession({ clearName: loggedOut });
+  show("home");
+  state.intentionalClose = true;
+  try { state.ws?.close(); } catch { /* ignore */ }
+  connect();
 }
 
 function send(payload) {
@@ -125,6 +229,7 @@ function send(payload) {
 }
 
 function act(action) {
+  unlockAudio();
   state.seq += 1;
   send({ type: "action", seq: state.seq, action });
 }
@@ -144,6 +249,77 @@ function tilePos(index) {
   return { r: 25 - index, c: 1 };
 }
 
+function handleSnapshot(snap) {
+  const previous = state.snapshot;
+  const moveKey = snap.lastMove ? `${snap.lastMove.playerId}:${snap.lastMove.path.join(",")}:${snap.log.at(-1)?.id ?? 0}` : "";
+  if (previous && snap.lastMove && moveKey !== state.lastMoveKey) {
+    state.animating = true;
+    state.lastMoveKey = moveKey;
+    state.animFrom = previous.players.find((player) => player.id === snap.lastMove.playerId)?.position ?? 0;
+  }
+  state.prevSnapshot = previous;
+  state.snapshot = snap;
+  queueEvents(previous, snap);
+  render();
+  maybeAnimate(previous, snap);
+}
+
+function queueEvents(previous, snap) {
+  const fresh = snap.log.filter((entry) => entry.id > (previous ? state.lastLogId : snap.log.at(-1)?.id ?? 0));
+  if (!previous) {
+    state.lastLogId = snap.log.at(-1)?.id ?? 0;
+    return;
+  }
+  for (const entry of fresh) {
+    state.lastLogId = Math.max(state.lastLogId, entry.id);
+    const banner = bannerFor(entry.text, snap);
+    if (banner) state.bannerQueue.push(banner);
+    playFor(entry.text);
+  }
+  pumpBanner();
+}
+
+function bannerFor(text, snap) {
+  if (text.includes("擲出")) return `🎲 ${text}`;
+  if (text.includes("買下")) return `🏠 ${text}`;
+  if (text.includes("租金")) return `💰 ${text}`;
+  if (text.includes("附身") || text.includes("財神") || text.includes("福神") || text.includes("衰神") || text.includes("窮神")) return `✨ ${text}`;
+  if (text.includes("路障")) return `🚧 ${text}`;
+  if (text.includes("股市") || text.includes("買進") || text.includes("賣出")) return `📈 ${text}`;
+  if (text.includes("升級")) return `🏗️ ${text}`;
+  return null;
+}
+
+function playFor(text) {
+  if (text.includes("擲出")) sfx.dice();
+  else if (text.includes("買下") || text.includes("買進") || text.includes("存款") || text.includes("薪水")) sfx.cash();
+  else if (text.includes("租金")) sfx.rent();
+  else if (text.includes("使用") || text.includes("卡片")) sfx.card();
+  else if (text.includes("附身") || text.includes("財神") || text.includes("福神")) sfx.god();
+}
+
+function clearBanners() {
+  clearTimeout(pumpBanner.timer);
+  state.bannerQueue = [];
+  els.banner.hidden = true;
+}
+
+function pumpBanner() {
+  if (state.snapshot?.phase === "PRE_ROLL" && isMyTurn() && !state.animating) {
+    clearBanners();
+    return;
+  }
+  if (!els.banner.hidden || state.bannerQueue.length === 0) return;
+  const text = state.bannerQueue.shift();
+  els.banner.hidden = false;
+  els.banner.textContent = text;
+  clearTimeout(pumpBanner.timer);
+  pumpBanner.timer = setTimeout(() => {
+    els.banner.hidden = true;
+    pumpBanner();
+  }, 2100);
+}
+
 function render() {
   const snap = state.snapshot;
   if (!snap) {
@@ -156,13 +332,17 @@ function render() {
     return;
   }
   if (snap.phase === "GAME_OVER") {
+    show("game");
     renderGame(snap);
     renderOver(snap);
     show("over");
     return;
   }
-  renderGame(snap);
   show("game");
+  renderGame(snap);
+  requestAnimationFrame(() => {
+    if (state.snapshot === snap && !state.animating) placePawns(snap);
+  });
   if (state.drawer) renderDrawer(state.drawer);
 }
 
@@ -183,38 +363,117 @@ function renderLobby(snap) {
 function renderGame(snap) {
   const self = me();
   const current = snap.players.find((player) => player.id === snap.currentPlayerId);
+  const mine = isMyTurn();
+  const aiThinking = current && (current.isBot || current.aiTakeover || !current.connected);
   els.hudRound.textContent = `第 ${snap.round} / ${snap.config.targetRounds} 回合`;
-  els.hudTurn.textContent = current ? `輪到 ${current.name}` : "進行中";
-  els.hudPhase.textContent = PHASE_LABEL[snap.phase] || snap.phase;
+  els.hudTurn.textContent = mine ? "輪到你了！" : aiThinking ? "AI 思考中..." : current ? `輪到 ${current.name}` : "進行中";
+  els.hud.classList.toggle("my-turn", mine);
   els.hudCash.textContent = money(self?.cash ?? 0);
-  els.dice.textContent = snap.lastDice ?? "?";
-  els.centerStatus.textContent = current ? `${current.name} 的回合` : "島嶼大亨";
-  els.rollBtn.disabled = !(isMyTurn() && snap.phase === "PRE_ROLL");
+  if (!state.animating) {
+    els.dice.textContent = snap.lastDice ?? "?";
+    if (snap.phase === "PRE_ROLL") {
+    els.diceCallout.hidden = true;
+    if (isMyTurn()) clearBanners();
+  }
+  }
+  els.centerStatus.textContent = mine ? "輪到你了！" : aiThinking ? "AI 思考中..." : current ? `${current.name} 的回合` : "島嶼大亨";
+  const canRoll = mine && snap.phase === "PRE_ROLL";
+  els.rollBtn.disabled = !canRoll;
+  els.rollBtn.classList.toggle("glow", canRoll);
+  els.rollBtn.textContent = canRoll ? "擲骰" : aiThinking ? "等待" : "擲骰";
 
-  const tiles = snap.board.map((def) => {
+  els.board.innerHTML = snap.board.map((def) => {
     const live = snap.tiles[def.index];
     const pos = tilePos(def.index);
     const owner = snap.players.find((player) => player.id === live.ownerId);
-    const occupants = snap.players.filter((player) => !player.bankrupt && player.position === def.index);
     const god = snap.godCatalog.find((item) => item.id === live.godId);
     const special = def.kind !== "property";
     const corner = [0, 6, 12, 18].includes(def.index);
+    const band = def.districtId ? `<i class="band" style="background:${DISTRICT_COLORS[def.districtId] || "#888"}"></i>` : "";
+    const pips = def.kind === "property"
+      ? `<div class="pips">${[1, 2, 3, 4].map((level) => `<i class="pip ${live.level >= level ? "on" : ""}"></i>`).join("")}</div>`
+      : "";
     return `<div class="tile ${special ? "special" : ""} ${corner ? "corner" : ""}" data-tile="${def.index}" style="grid-row:${pos.r};grid-column:${pos.c}">
+      ${band}
       <div class="name">${escapeHtml(def.name)}</div>
-      <div class="meta">${def.kind === "property" ? `${live.level}級` : ""}</div>
-      ${live.roadblock ? '<span class="badge">障</span>' : ""}
-      ${god ? `<span class="badge">${escapeHtml(god.name)}</span>` : ""}
-      <div class="tokens">${occupants.map((player) => `<i class="token" style="background:${player.color}" title="${escapeHtml(player.name)}"></i>`).join("")}</div>
-      ${owner ? `<i class="owner" style="background:${owner.color}"></i>` : ""}
+      <div class="meta">${def.kind === "property" ? LEVEL_LABEL[live.level] || `${live.level}級` : ""}</div>
+      ${pips}
+      ${live.roadblock ? '<i class="cone" title="路障"></i>' : ""}
+      ${god ? `<span class="god-chip">${escapeHtml(god.name)}</span>` : ""}
+      ${owner ? `<i class="owner" style="border-color:${owner.color}"></i>` : ""}
     </div>`;
-  });
-  els.board.innerHTML = tiles.join("");
+  }).join("");
+  placePawns(snap);
   renderPending(snap);
+}
+
+function placePawns(snap, override) {
+  const wrap = els.pawnLayer.getBoundingClientRect();
+  els.pawnLayer.innerHTML = snap.players
+    .filter((player) => !player.bankrupt)
+    .map((player) => {
+      let tileIndex = player.position;
+      if (override && override.playerId === player.id) tileIndex = override.tile;
+      else if (state.animating && state.snapshot?.lastMove?.playerId === player.id && state.animFrom != null) tileIndex = state.animFrom;
+      const tile = els.board.querySelector(`[data-tile="${tileIndex}"]`);
+      if (!tile) return "";
+      const rect = tile.getBoundingClientRect();
+      const left = rect.left - wrap.left + rect.width * (0.35 + player.seat * 0.12);
+      const top = rect.top - wrap.top + rect.height * 0.72;
+      return `<i class="pawn" data-pawn="${player.id}" style="left:${left}px;top:${top}px;background:${player.color}"></i>`;
+    })
+    .join("");
+}
+
+async function maybeAnimate(previous, snap) {
+  if (!previous || !snap.lastMove || !state.animating) return;
+  const key = `${snap.lastMove.playerId}:${snap.lastMove.path.join(",")}:${snap.log.at(-1)?.id ?? 0}`;
+  if (state.animatingKey === key) return;
+  state.animatingKey = key;
+  placePawns(snap);
+  await rollDice(snap.lastMove.dice);
+  const mover = snap.players.find((player) => player.id === snap.lastMove.playerId);
+  if (mover) {
+    for (const tile of snap.lastMove.path) {
+      placePawns(state.snapshot || snap, { playerId: mover.id, tile });
+      const pawn = els.pawnLayer.querySelector(`[data-pawn="${mover.id}"]`);
+      pawn?.classList.add("hop");
+      sfx.hop();
+      await wait(170);
+    }
+  }
+  state.animating = false;
+  state.animFrom = null;
+  const latest = state.snapshot || snap;
+  els.dice.textContent = latest.lastDice ?? "?";
+  if (latest.phase === "PRE_ROLL") {
+    els.diceCallout.hidden = true;
+    if (latest.currentPlayerId === state.playerId) clearBanners();
+  }
+  placePawns(latest);
+  renderPending(latest);
+}
+
+async function rollDice(value) {
+  els.dice.classList.add("rolling");
+  els.diceCallout.hidden = true;
+  for (let i = 0; i < 8; i += 1) {
+    els.dice.textContent = String(1 + (i % 6));
+    await wait(50);
+  }
+  els.dice.classList.remove("rolling");
+  els.dice.textContent = String(value);
+  els.diceCallout.hidden = false;
+  els.diceCallout.textContent = `擲出 ${value} 點！`;
+}
+
+function wait(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function renderPending(snap) {
   const pending = snap.pending;
-  if (!isMyTurn() || !pending) {
+  if (state.animating || !isMyTurn() || !pending) {
     els.pending.hidden = true;
     els.pending.innerHTML = "";
     return;
@@ -241,13 +500,24 @@ function renderPending(snap) {
   }
 }
 
+function stockValue(player, snap) {
+  return player.stocks.reduce((sum, holding) => {
+    const stock = snap.stocks.find((item) => item.id === holding.stockId);
+    return sum + (stock?.price ?? 0) * holding.shares;
+  }, 0);
+}
+
 function renderOver(snap) {
   const winners = snap.players.filter((player) => snap.winnerIds.includes(player.id));
-  els.overTitle.textContent = winners.map((player) => player.name).join("、") + " 獲勝";
+  els.overTitle.textContent = `${winners.map((player) => player.name).join("、")} 獲勝`;
   els.overReason.textContent = snap.winReason || "";
   const ranked = [...snap.players].sort((a, b) => b.netWorth - a.netWorth);
   els.overRank.innerHTML = ranked
-    .map((player) => `<li><span>${escapeHtml(player.name)}${player.bankrupt ? " · 破產" : ""}</span><strong>${money(player.netWorth)}</strong></li>`)
+    .map((player) => {
+      const stocks = stockValue(player, snap);
+      const props = player.netWorth - player.cash - player.deposit - stocks;
+      return `<li><span>${escapeHtml(player.name)}${player.bankrupt ? " · 破產" : ""}<span class="breakdown">現金 ${money(player.cash)} · 存款 ${money(player.deposit)} · 股票 ${money(stocks)} · 地產 ${money(props)}</span></span><strong>${money(player.netWorth)}</strong></li>`;
+    })
     .join("");
 }
 
@@ -373,7 +643,7 @@ function renderAssets(snap) {
       return `<div class="asset-row"><div>
         <strong><i class="swatch" style="background:${player.color}"></i>${escapeHtml(player.name)}</strong>
         <div class="muted">現金 ${money(player.cash)} · 存款 ${money(player.deposit)} · 淨資產 ${money(player.netWorth)}</div>
-        <div class="muted">地產 ${props.length} · 神明 ${escapeHtml(god || "無")} · ${player.connected || player.isBot ? "在線" : "AI 暫代"}</div>
+        <div class="muted">地產 ${props.length} · 神明 ${escapeHtml(god || "無")} · ${player.isBot ? "電腦" : player.connected ? "在線" : "AI 暫代"}</div>
       </div></div>`;
     })
     .join("");
@@ -383,6 +653,33 @@ function inviteLink(code) {
   const url = new URL(location.href);
   url.searchParams.set("room", code);
   return url.toString();
+}
+
+function openMenu() {
+  els.menu.hidden = false;
+}
+
+function closeMenu() {
+  els.menu.hidden = true;
+}
+
+function askConfirm(title, text, onYes) {
+  els.confirmTitle.textContent = title;
+  els.confirmText.textContent = text;
+  state.pendingConfirm = onYes;
+  els.confirm.hidden = false;
+}
+
+function leaveRoom() {
+  askConfirm("離開房間", "離開後這個座位會交給電腦，重新整理也不會自動回到這局。", () => {
+    send({ type: "room.leave" });
+  });
+}
+
+function logout() {
+  askConfirm("登出／更換暱稱", "會離開目前房間，並清除已記住的暱稱與登入狀態。", () => {
+    send({ type: "player.logout" });
+  });
 }
 
 document.getElementById("home-form").addEventListener("submit", (event) => {
@@ -409,12 +706,32 @@ document.getElementById("copy-link").addEventListener("click", async () => {
 
 document.getElementById("add-bot").addEventListener("click", () => send({ type: "add_bot" }));
 document.getElementById("start-game").addEventListener("click", () => send({ type: "start_game" }));
-document.getElementById("leave-lobby").addEventListener("click", () => send({ type: "leave_room" }));
-document.getElementById("back-home").addEventListener("click", () => send({ type: "leave_room" }));
+document.getElementById("leave-lobby").addEventListener("click", openMenu);
+document.getElementById("lobby-menu-btn").addEventListener("click", openMenu);
+document.getElementById("game-menu-btn").addEventListener("click", openMenu);
+document.getElementById("over-menu-btn").addEventListener("click", openMenu);
+document.getElementById("menu-leave").addEventListener("click", () => { closeMenu(); leaveRoom(); });
+document.getElementById("menu-logout").addEventListener("click", () => { closeMenu(); logout(); });
+document.getElementById("menu-close").addEventListener("click", closeMenu);
+document.getElementById("confirm-no").addEventListener("click", () => { els.confirm.hidden = true; state.pendingConfirm = null; });
+document.getElementById("confirm-yes").addEventListener("click", () => {
+  els.confirm.hidden = true;
+  const action = state.pendingConfirm;
+  state.pendingConfirm = null;
+  action?.();
+});
+document.getElementById("rematch-btn").addEventListener("click", () => send({ type: "rematch" }));
+document.getElementById("back-home").addEventListener("click", () => send({ type: "room.leave" }));
 document.getElementById("roll-btn").addEventListener("click", () => act({ kind: "roll" }));
 document.getElementById("drawer-close").addEventListener("click", closeDrawer);
+document.querySelectorAll("#mute-lobby, #mute-game, #mute-over").forEach((button) => {
+  button.addEventListener("click", toggleMute);
+});
 els.drawer.addEventListener("click", (event) => {
   if (event.target === els.drawer) closeDrawer();
+});
+els.menu.addEventListener("click", (event) => {
+  if (event.target === els.menu) closeMenu();
 });
 
 document.querySelectorAll("[data-drawer]").forEach((button) => {
@@ -464,9 +781,15 @@ document.body.addEventListener("click", (event) => {
   }
 });
 
+document.body.addEventListener("pointerdown", unlockAudio, { once: true });
+window.addEventListener("resize", () => {
+  if (state.snapshot && state.snapshot.phase !== "LOBBY") placePawns(state.snapshot);
+});
+
 els.nameInput.value = localStorage.getItem(NAME_KEY) || "";
 const roomFromUrl = new URLSearchParams(location.search).get("room");
 if (roomFromUrl) els.codeInput.value = roomFromUrl.toUpperCase();
+syncMuteButtons();
 
 connect();
 setInterval(() => {

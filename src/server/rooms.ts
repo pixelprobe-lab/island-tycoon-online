@@ -71,7 +71,12 @@ export class RoomManager {
       case "start_game":
         return this.startGame(session);
       case "leave_room":
+      case "room.leave":
         return this.leaveRoom(session);
+      case "player.logout":
+        return this.logout(session);
+      case "rematch":
+        return this.rematch(session);
       case "action":
         return this.action(session, message.seq, message.action);
       default:
@@ -191,20 +196,40 @@ export class RoomManager {
     session.roomCode = null;
     this.playerRoom.delete(session.playerId);
     if (!room) return { type: "left" };
+
     if (room.engine.state.phase === "LOBBY") {
       room.engine.removePlayer(session.playerId);
-      const humans = room.engine.state.players.filter((player) => !player.isBot);
-      if (humans.length === 0) {
-        this.clearTimers(room);
-        this.rooms.delete(room.code);
-        return { type: "left" };
-      }
     } else {
-      room.engine.setConnected(session.playerId, false);
+      room.engine.convertToBot(session.playerId);
     }
+
+    const humans = room.engine.state.players.filter((player) => !player.isBot);
+    if (humans.length === 0) {
+      this.clearTimers(room);
+      this.rooms.delete(room.code);
+      return { type: "left" };
+    }
+
     this.broadcast(room);
     this.scheduleTurn(room);
     return { type: "left" };
+  }
+
+  private logout(session: SessionRecord): ServerMessage | null {
+    this.leaveRoom(session);
+    this.sessions.delete(session.token);
+    return { type: "logged_out" };
+  }
+
+  private rematch(session: SessionRecord): ServerMessage | null {
+    if (!session.roomCode) return { type: "error", message: "尚未加入房間" };
+    const room = this.rooms.get(session.roomCode);
+    if (!room) return { type: "error", message: "房間已關閉" };
+    const reset = room.engine.resetToLobby(session.playerId);
+    if (!reset.ok) return { type: "error", message: reset.error ?? "無法再來一局" };
+    this.broadcast(room);
+    this.scheduleTurn(room);
+    return null;
   }
 
   private action(session: SessionRecord, seq: number, action: GameAction): ServerMessage | null {

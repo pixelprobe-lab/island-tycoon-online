@@ -186,6 +186,9 @@ export type ClientMessage =
   | { type: "remove_bot"; playerId: string }
   | { type: "start_game" }
   | { type: "leave_room" }
+  | { type: "room.leave" }
+  | { type: "player.logout" }
+  | { type: "rematch" }
   | { type: "action"; seq: number; action: GameAction }
   | { type: "ping"; t?: number };
 
@@ -210,6 +213,7 @@ export type ServerMessage =
   | { type: "snapshot"; state: PublicGameState }
   | { type: "error"; message: string }
   | { type: "pong"; t?: number }
-  | { type: "left" };
+  | { type: "left" }
+  | { type: "logged_out" };
 
 export const PLAYER_COLORS = ["#e85d4c", "#2f80ed", "#27ae60", "#f2c94c"];

@@ -38,11 +38,12 @@
 
       <section id="screen-lobby" class="screen" hidden>
         <header class="topbar">
-          <button class="icon-btn" id="leave-lobby" aria-label="離開">←</button>
+          <button class="icon-btn" id="lobby-menu-btn" aria-label="選單">☰</button>
           <div>
             <p class="eyebrow">等候大廳</p>
             <h2 id="lobby-code">----</h2>
           </div>
+          <button class="icon-btn" id="mute-lobby" aria-label="音效">♪</button>
         </header>
         <div class="card stack">
           <p>把代碼或邀請連結傳給朋友，同一房間最多四人。</p>
@@ -56,25 +57,31 @@
             <button class="btn primary" id="start-game">開始遊戲</button>
           </div>
           <p id="lobby-hint" class="hint"></p>
+          <button class="btn leave-wide" id="leave-lobby">離開 / 登出</button>
         </div>
       </section>
 
       <section id="screen-game" class="screen game-screen" hidden>
         <header class="game-hud">
-          <div>
+          <button class="icon-btn" id="game-menu-btn" aria-label="選單">☰</button>
+          <div class="hud-main">
             <p class="eyebrow" id="hud-round">第 1 回合</p>
             <strong id="hud-turn">等待開局</strong>
           </div>
           <div class="hud-right">
-            <span id="hud-phase" class="pill">準備</span>
+            <button class="icon-btn" id="mute-game" aria-label="音效">♪</button>
             <span id="hud-cash" class="cash">$0</span>
           </div>
         </header>
 
+        <div id="event-banner" class="event-banner" hidden></div>
+
         <div class="board-wrap">
           <div id="board" class="board" aria-label="二十四格島嶼棋盤"></div>
+          <div id="pawn-layer" class="pawn-layer"></div>
           <div id="board-center" class="board-center">
             <div id="dice-face" class="dice">?</div>
+            <p id="dice-callout" class="dice-callout" hidden></p>
             <p id="center-status">擲骰前進</p>
           </div>
         </div>
@@ -92,14 +99,41 @@
       </section>
 
       <section id="screen-over" class="screen" hidden>
+        <header class="topbar">
+          <button class="icon-btn" id="over-menu-btn" aria-label="選單">☰</button>
+          <div>
+            <p class="eyebrow">遊戲結束</p>
+            <h2>結算</h2>
+          </div>
+          <button class="icon-btn" id="mute-over" aria-label="音效">♪</button>
+        </header>
         <div class="card stack">
-          <p class="eyebrow">遊戲結束</p>
           <h2 id="over-title">結算</h2>
           <p id="over-reason"></p>
           <ol id="over-rank" class="rank-list"></ol>
-          <button class="btn primary" id="back-home">回到首頁</button>
+          <button class="btn primary" id="rematch-btn">再來一局</button>
+          <button class="btn" id="back-home">回到大廳</button>
         </div>
       </section>
+    </div>
+
+    <div id="menu" class="menu" hidden>
+      <div class="menu-sheet">
+        <button class="btn" id="menu-leave">離開房間</button>
+        <button class="btn" id="menu-logout">登出／更換暱稱</button>
+        <button class="btn" id="menu-close">取消</button>
+      </div>
+    </div>
+
+    <div id="confirm" class="modal" hidden>
+      <div class="card stack">
+        <h3 id="confirm-title">確認</h3>
+        <p id="confirm-text"></p>
+        <div class="share-row">
+          <button class="btn" id="confirm-no">取消</button>
+          <button class="btn primary" id="confirm-yes">確定</button>
+        </div>
+      </div>
     </div>
 
     <div id="drawer" class="drawer" hidden>

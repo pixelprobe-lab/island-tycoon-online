@@ -239,6 +239,9 @@ namespace IslandTycoon.Protocol
         public const string RemoveBot = "remove_bot";
         public const string StartGame = "start_game";
         public const string LeaveRoom = "leave_room";
+        public const string RoomLeave = "room.leave";
+        public const string PlayerLogout = "player.logout";
+        public const string Rematch = "rematch";
         public const string Action = "action";
         public const string Ping = "ping";
         public const string Welcome = "welcome";
@@ -246,5 +249,6 @@ namespace IslandTycoon.Protocol
         public const string Error = "error";
         public const string Pong = "pong";
         public const string Left = "left";
+        public const string LoggedOut = "logged_out";
     }
 }

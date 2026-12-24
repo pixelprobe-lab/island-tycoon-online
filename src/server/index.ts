@@ -114,8 +114,9 @@ export function createGameServer() {
     }
     const reply = manager.handle(state.session, message);
     if (reply) send(state.socket, reply);
-    if (message.type === "leave_room") {
-      send(state.socket, { type: "left" });
+    if (message.type === "player.logout" && state.session) {
+      sockets.delete(state.session.playerId);
+      state.session = null;
     }
   }
 

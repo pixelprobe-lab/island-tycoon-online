@@ -152,10 +152,73 @@ export class GameEngine {
       player.seat = seat;
       player.color = PLAYER_COLORS[seat] ?? player.color;
     });
-    if (this.state.hostId === playerId && this.state.players[0]) {
-      this.state.hostId = this.state.players[0].id;
+    if (this.state.hostId === playerId) {
+      const nextHost = this.state.players.find((player) => !player.isBot) ?? this.state.players[0];
+      if (nextHost) this.state.hostId = nextHost.id;
     }
     this.log(`${removed?.name ?? "玩家"} 離開房間`);
+    return ok();
+  }
+
+  convertToBot(playerId: string): ActionResult {
+    const player = this.player(playerId);
+    if (!player) return fail("找不到玩家");
+    if (!player.isBot) {
+      player.isBot = true;
+      player.connected = false;
+      player.aiTakeover = true;
+      this.log(`${player.name} 離開對局，由電腦接手`);
+    }
+    if (this.state.hostId === playerId) {
+      const nextHost = this.state.players.find((item) => !item.isBot);
+      if (nextHost) this.state.hostId = nextHost.id;
+    }
+    return ok();
+  }
+
+  resetToLobby(requesterId: string): ActionResult {
+    if (this.state.phase !== "GAME_OVER") return fail("遊戲尚未結束");
+    const requester = this.player(requesterId);
+    if (!requester || requester.isBot) return fail("只有仍在房間的玩家可以再來一局");
+    this.state.phase = "LOBBY";
+    this.state.started = false;
+    this.state.round = 0;
+    this.state.currentPlayerId = null;
+    this.state.winnerIds = [];
+    this.state.winReason = null;
+    this.state.pending = null;
+    this.state.lastMove = null;
+    this.state.lastDice = null;
+    this.state.turnDeadline = null;
+    this.state.lastStockRound = 0;
+    this.state.lastDividendRound = 0;
+    for (const tile of this.state.tiles) {
+      tile.ownerId = null;
+      tile.level = 0;
+      tile.roadblock = false;
+      tile.godId = null;
+    }
+    this.state.stocks = STOCKS.map((stock) => ({
+      id: stock.id,
+      name: stock.name,
+      price: INITIAL_STOCK_PRICES[stock.id] ?? 50,
+      previousPrice: INITIAL_STOCK_PRICES[stock.id] ?? 50,
+      history: [INITIAL_STOCK_PRICES[stock.id] ?? 50],
+    }));
+    for (const player of this.state.players) {
+      player.bankrupt = false;
+      player.cash = this.state.config.startingCash;
+      player.deposit = 0;
+      player.position = 0;
+      player.skipTurns = 0;
+      player.cards = [];
+      player.stocks = [];
+      player.god = null;
+      player.forcedDice = null;
+      player.connected = player.isBot ? false : true;
+      player.aiTakeover = player.isBot;
+    }
+    this.log("回到大廳，準備再來一局");
     return ok();
   }
 
@@ -312,7 +375,6 @@ export class GameEngine {
     if (!player) return;
     this.state.phase = "TURN_START";
     this.state.pending = null;
-    this.state.lastMove = null;
 
     if (this.state.currentPlayerId === this.firstActiveId() && this.state.lastStockRound !== this.state.round) {
       this.tickStocks();
