@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="theme-color" content="#0f3d3e" />
+    <title>島嶼大亨 Online</title>
+    <meta property="og:title" content="島嶼大亨 Online">
+    <meta property="og:image" content="/og.jpg">
+    <meta property="og:image:type" content="image/jpeg">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta name="twitter:card" content="summary_large_image">
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <section id="screen-home" class="screen">
+        <div class="hero">
+          <p class="eyebrow">原創島嶼經營棋盤</p>
+          <h1>島嶼大亨<br />Online</h1>
+          <p class="lede">買地、升級、請神、炒股。兩到四人即時連線，也可加入電腦對手立刻開局。</p>
+        </div>
+        <form id="home-form" class="card stack">
+          <label>
+            你的暱稱
+            <input id="name-input" maxlength="12" autocomplete="nickname" placeholder="例如：阿島" />
+          </label>
+          <button type="submit" class="btn primary" id="create-btn">建立房間</button>
+          <div class="join-row">
+            <input id="code-input" maxlength="4" autocapitalize="characters" placeholder="房間代碼" />
+            <button type="button" class="btn" id="join-btn">加入</button>
+          </div>
+          <p id="home-error" class="error" hidden></p>
+        </form>
+      </section>
+
+      <section id="screen-lobby" class="screen" hidden>
+        <header class="topbar">
+          <button class="icon-btn" id="leave-lobby" aria-label="離開">←</button>
+          <div>
+            <p class="eyebrow">等候大廳</p>
+            <h2 id="lobby-code">----</h2>
+          </div>
+        </header>
+        <div class="card stack">
+          <p>把代碼或邀請連結傳給朋友，同一房間最多四人。</p>
+          <div class="share-row">
+            <button class="btn" id="copy-code">複製代碼</button>
+            <button class="btn" id="copy-link">複製邀請連結</button>
+          </div>
+          <ul id="lobby-players" class="player-list"></ul>
+          <div class="share-row" id="host-controls">
+            <button class="btn" id="add-bot">加入電腦</button>
+            <button class="btn primary" id="start-game">開始遊戲</button>
+          </div>
+          <p id="lobby-hint" class="hint"></p>
+        </div>
+      </section>
+
+      <section id="screen-game" class="screen game-screen" hidden>
+        <header class="game-hud">
+          <div>
+            <p class="eyebrow" id="hud-round">第 1 回合</p>
+            <strong id="hud-turn">等待開局</strong>
+          </div>
+          <div class="hud-right">
+            <span id="hud-phase" class="pill">準備</span>
+            <span id="hud-cash" class="cash">$0</span>
+          </div>
+        </header>
+
+        <div class="board-wrap">
+          <div id="board" class="board" aria-label="二十四格島嶼棋盤"></div>
+          <div id="board-center" class="board-center">
+            <div id="dice-face" class="dice">?</div>
+            <p id="center-status">擲骰前進</p>
+          </div>
+        </div>
+
+        <div id="pending-bar" class="pending-bar" hidden></div>
+
+        <nav class="action-bar" aria-label="操作列">
+          <button class="act primary" id="roll-btn">擲骰</button>
+          <button class="act" data-drawer="cards">卡片</button>
+          <button class="act" data-drawer="stocks">股市</button>
+          <button class="act" data-drawer="bank">銀行</button>
+          <button class="act" data-drawer="assets">資產</button>
+          <button class="act" data-drawer="log">日誌</button>
+        </nav>
+      </section>
+
+      <section id="screen-over" class="screen" hidden>
+        <div class="card stack">
+          <p class="eyebrow">遊戲結束</p>
+          <h2 id="over-title">結算</h2>
+          <p id="over-reason"></p>
+          <ol id="over-rank" class="rank-list"></ol>
+          <button class="btn primary" id="back-home">回到首頁</button>
+        </div>
+      </section>
+    </div>
+
+    <div id="drawer" class="drawer" hidden>
+      <div class="drawer-sheet">
+        <header>
+          <h3 id="drawer-title">面板</h3>
+          <button class="icon-btn" id="drawer-close" aria-label="關閉">✕</button>
+        </header>
+        <div id="drawer-body" class="drawer-body"></div>
+      </div>
+    </div>
+
+    <div id="toast" class="toast" hidden></div>
+    <script src="/app.js"></script>
+  </body>
+</html>
